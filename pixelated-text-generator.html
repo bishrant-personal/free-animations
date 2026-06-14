@@ -918,29 +918,6 @@
       }
 
       const col = colorLut[(norm * (LUT_N - 1)) | 0];
-
-      // ── Cursor motion trail: when a dot is being shoved by the cursor it
-      //    leaves a short smear pointing opposite its travel, length & opacity
-      //    scaling with speed — a subtle vanishing trail that dies the instant
-      //    motion stops. Based on displacement velocity (cursor push), so the
-      //    idle shimmer/jitter doesn't trail. ──
-      const vdx = p.dx - (p.pdx || 0), vdy = p.dy - (p.pdy || 0);
-      const vsp = vdx * vdx + vdy * vdy;
-      if (vsp > 0.36) {
-        const v = Math.sqrt(vsp);
-        const k = Math.min(v * 2.4, 18);
-        ctx.globalAlpha = Math.min(v * 0.11, 0.42) * p.alpha;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = sz * 1.1;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px - (vdx / v) * k, py - (vdy / v) * k);
-        ctx.stroke();
-        lutFill = null;
-      }
-      p.pdx = p.dx; p.pdy = p.dy;
-
       if (col !== lutFill) { ctx.fillStyle = col; lutFill = col; }
       ctx.globalAlpha = p.alpha;
       if (shapeSegs) {
