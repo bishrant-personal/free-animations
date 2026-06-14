@@ -879,25 +879,13 @@
       // smooth sinusoidal hue position for a "shimmer" feel
       const norm = (Math.sin(phase * Math.PI) + 1) * 0.5;
 
-      // ── Fly-in detail: while a dot is still racing into formation, wrap it
-      //    in a soft blue glow that condenses & sharpens into the warm dot as
-      //    it settles, with a cool core flash as it locks in. ──
-      if (p.mp < 1 && !p.dying) {
-        const incoming = 1 - p.mp;               // 1 at launch → 0 settled
-        // soft blue bloom around the incoming dot
-        ctx.globalAlpha = p.alpha * incoming * 0.5;
-        ctx.fillStyle = '#a7ccff';
+      // ── Fly-in detail: a brief cool core flash as each dot locks into place. ──
+      if (p.mp < 1 && !p.dying && p.mp > 0.6) {
+        ctx.globalAlpha = p.alpha * (p.mp - 0.6) / 0.4 * 0.6;
+        ctx.fillStyle = '#e8f2ff';
         ctx.beginPath();
-        ctx.arc(px, py, sz * (1 + incoming * 1.7), 0, Math.PI * 2);
+        ctx.arc(px, py, sz * 0.7, 0, Math.PI * 2);
         ctx.fill();
-        // bright cool core flash right as it locks in
-        if (p.mp > 0.6) {
-          ctx.globalAlpha = p.alpha * (p.mp - 0.6) / 0.4 * 0.6;
-          ctx.fillStyle = '#e8f2ff';
-          ctx.beginPath();
-          ctx.arc(px, py, sz * 0.7, 0, Math.PI * 2);
-          ctx.fill();
-        }
         lutFill = null; // fillStyle changed — force re-set below
       }
 
