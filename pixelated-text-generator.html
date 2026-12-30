@@ -514,6 +514,10 @@
 
   const FONT_FAMILY = '"Archivo Black", "Inter Tight", system-ui, sans-serif';
 
+  // The drawn word only changes with the text, its size and the font. Reading it
+  // back from the canvas is slow, so scrubbing Density reuses the last read.
+  let sampled = { key: '', data: null };
+
   function samplePixels() {
     const text = (config.text || ' ').toUpperCase();
     const stageW = canvas.width / dpr;
@@ -537,15 +541,19 @@
     const w = Math.ceil(offctx.measureText(text).width) + pad * 2;
     const h = Math.ceil(fs * 1.25) + pad * 2;
 
-    offscreen.width = w;
-    offscreen.height = h;
-    offctx.font = fontStr;
-    offctx.textBaseline = 'middle';
-    offctx.textAlign = 'center';
-    offctx.fillStyle = '#fff';
-    offctx.fillText(text, w / 2, h / 2);
+    const key = fontStr + '|' + w + '|' + h + '|' + text;
+    if (sampled.key !== key) {
+      offscreen.width = w;
+      offscreen.height = h;
+      offctx.font = fontStr;
+      offctx.textBaseline = 'middle';
+      offctx.textAlign = 'center';
+      offctx.fillStyle = '#fff';
+      offctx.fillText(text, w / 2, h / 2);
+      sampled = { key, data: offctx.getImageData(0, 0, w, h).data };
+    }
 
-    const data = offctx.getImageData(0, 0, w, h).data;
+    const data = sampled.data;
     const step = Math.max(3, Math.round(config.density));
     const targets = [];
 

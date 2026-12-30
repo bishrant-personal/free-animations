@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="author" content="Bishrant Tandukar">
 <meta name="title" content="Pixel Sunset Beach">
-<meta name="description" content="Animated pixel art beach scene with rolling waves, drifting clouds, birds, crabs, jellyfish, and bioluminescent ocean. Includes a day/night toggle that smoothly transitions the full scene.">
+<meta name="description" content="Animated pixel art beach scene with rolling waves, drifting clouds, birds, crabs, jellyfish, and a bioluminescent ocean. Includes a day/night toggle that smoothly transitions the full scene.">
 <meta name="category" content="Scenes">
 <meta name="tags" content="pixel,beach,sunset,ocean,waves,day-night,canvas,animation,nature,clouds">
 <title>Pixel Sunset Beach</title>
@@ -367,20 +367,38 @@
                 washW:parseHex(NIGHT.washW), washM:parseHex(NIGHT.washM), washL:parseHex(NIGHT.washL),
                 wetDeep:parseHex(NIGHT.wetDeep), wetMid:parseHex(NIGHT.wetMid),
                 wetSand:parseHex(NIGHT.wetSand), wetDry:parseHex(NIGHT.wetDry) };
-  const _hex2 = (n) => (n < 16 ? '0' : '') + n.toString(16);
+  // Pixel buffers hold packed 32-bit colours (little-endian ABGR, opaque)
+  const packRGB = (r, g, b) => (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+  function packHex(h) {
+    const p = parseHex(h);
+    return packRGB(p[0], p[1], p[2]);
+  }
   function mixParsed(a, b, k) {
-    return '#' +
-      _hex2(Math.round(a[0] + (b[0]-a[0])*k)) +
-      _hex2(Math.round(a[1] + (b[1]-a[1])*k)) +
-      _hex2(Math.round(a[2] + (b[2]-a[2])*k));
+    return packRGB(
+      Math.round(a[0] + (b[0]-a[0])*k),
+      Math.round(a[1] + (b[1]-a[1])*k),
+      Math.round(a[2] + (b[2]-a[2])*k));
   }
   // Pre-built endpoint arrays (referenced when nightLevel is exactly 0 or 1)
-  const DAY_FOAM  = [C.foam, C.foamM, C.foamS, C.foamD, C.foamE];
-  const NIGHT_FOAM = [NIGHT.foam, NIGHT.foamM, NIGHT.foamS, NIGHT.foamD, NIGHT.foamE];
-  const DAY_WASH  = [C.washW, C.washM, C.washL];
-  const NIGHT_WASH = [NIGHT.washW, NIGHT.washM, NIGHT.washL];
-  const DAY_WET   = [C.wetDeep, C.wetMid, C.wetSand, C.wetDry];
-  const NIGHT_WET  = [NIGHT.wetDeep, NIGHT.wetMid, NIGHT.wetSand, NIGHT.wetDry];
+  const DAY_FOAM  = [C.foam, C.foamM, C.foamS, C.foamD, C.foamE].map(packHex);
+  const NIGHT_FOAM = [NIGHT.foam, NIGHT.foamM, NIGHT.foamS, NIGHT.foamD, NIGHT.foamE].map(packHex);
+  const DAY_WASH  = [C.washW, C.washM, C.washL].map(packHex);
+  const NIGHT_WASH = [NIGHT.washW, NIGHT.washM, NIGHT.washL].map(packHex);
+  const DAY_WET   = [C.wetDeep, C.wetMid, C.wetSand, C.wetDry].map(packHex);
+  const NIGHT_WET  = [NIGHT.wetDeep, NIGHT.wetMid, NIGHT.wetSand, NIGHT.wetDry].map(packHex);
+
+  // --- PIXEL BUFFERS ---
+  // Per-pixel art is written into a Uint32 view and uploaded in one call
+  // instead of one fillRect per pixel. Untouched pixels stay transparent.
+  function makePixels(width, height) {
+    const c = document.createElement('canvas');
+    c.width = width; c.height = height;
+    const cc = c.getContext('2d');
+    cc.imageSmoothingEnabled = false;
+    const img = cc.createImageData(width, height);
+    return { canvas: c, w: width, h: height, px: new Uint32Array(img.data.buffer),
+             flush() { cc.putImageData(img, 0, 0); return c; } };
+  }
 
   // --- OPTIMIZED BAYER LOOKUP ---
   const _bayer = [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
@@ -448,12 +466,14 @@
   const musicCredit = document.getElementById('musicCredit');
   const musicTrackName = document.getElementById('musicTrackName');
 
+  let shownTrackName = '';
   function applyMusicVolume() {
     if (!musicOn) return;
     const dayL = 1 - nightLevel;
     dayTrack.volume   = Math.max(0, Math.min(1, dayL * MUSIC_VOL));
     nightTrack.volume = Math.max(0, Math.min(1, nightLevel * MUSIC_VOL));
-    musicTrackName.textContent = nightLevel > 0.5 ? 'Starlight in the Sand' : 'Tide Pools at Twilight';
+    const name = nightLevel > 0.5 ? 'Starlight in the Sand' : 'Tide Pools at Twilight';
+    if (name !== shownTrackName) musicTrackName.textContent = shownTrackName = name;
   }
 
   function setMusic(on) {
@@ -642,11 +662,9 @@
   canvas.addEventListener('pointerleave', () => { jellyHoverIdx = -1; });
 
   function buildCloud(w, h, palette) {
-    const c = document.createElement('canvas');
-    c.width = w * 4 + 10; c.height = h * 4 + 10;
-    const cc = c.getContext('2d');
-    cc.imageSmoothingEnabled = false;
-    const cx = c.width / 2, cy = c.height / 2;
+    const c = makePixels(w * 4 + 10, h * 4 + 10);
+    const pal = palette.map(packHex);
+    const cx = c.w / 2, cy = c.h / 2;
     const blobs = [
       [0, 0, w, h * 0.9],
       [-w*0.8, h*0.3, w*0.7, h*0.5],
@@ -678,18 +696,17 @@
         else continue;
         const ax = Math.floor(cx + px);
         const ay = Math.floor(cy + py);
-        if (ax < 0 || ax >= c.width || ay < 0 || ay >= c.height) continue;
+        if (ax < 0 || ax >= c.w || ay < 0 || ay >= c.h) continue;
         const th = TH(ay, ax);
         if (density <= th) continue;
         const r = (py - minY) / totalH;
         let col;
-        if (r < 0.18) col = palette[0];
-        else if (r < 0.40) col = palette[1];
-        else if (r < 0.62) col = palette[2];
-        else if (r < 0.85) col = palette[3];
-        else col = palette[4];
-        cc.fillStyle = col;
-        cc.fillRect(ax, ay, 1, 1);
+        if (r < 0.18) col = pal[0];
+        else if (r < 0.40) col = pal[1];
+        else if (r < 0.62) col = pal[2];
+        else if (r < 0.85) col = pal[3];
+        else col = pal[4];
+        c.px[ay * c.w + ax] = col;
       }
     }
     return c;
@@ -698,10 +715,8 @@
   function buildFogCloud(w, h, palette) {
     const cw = Math.ceil(w * 3.5) + 10;
     const ch = Math.ceil(h * 3) + 4;
-    const c = document.createElement('canvas');
-    c.width = cw; c.height = ch;
-    const cc = c.getContext('2d');
-    cc.imageSmoothingEnabled = false;
+    const c = makePixels(cw, ch);
+    const pal = palette.map(packHex);
     const cx = cw / 2, cy = ch / 2;
     const blobs = [
       [0, 0, w * 1.0, h * 0.5],
@@ -738,35 +753,29 @@
         if (density > th) {
           const r = (py - minY) / totalH;
           let col;
-          if (r < 0.3) col = palette[0];
-          else if (r < 0.65) col = palette[1];
-          else col = palette[2];
-          cc.fillStyle = col;
-          cc.fillRect(ax, ay, 1, 1);
+          if (r < 0.3) col = pal[0];
+          else if (r < 0.65) col = pal[1];
+          else col = pal[2];
+          c.px[ay * cw + ax] = col;
         }
       }
     }
     return c;
   }
 
-  function buildCloudMask(spriteCanvas) {
-    const sCtx2 = spriteCanvas.getContext('2d');
-    const data = sCtx2.getImageData(0, 0, spriteCanvas.width, spriteCanvas.height).data;
-    const mask = new Uint8Array(spriteCanvas.width);
-    for (let x = 0; x < spriteCanvas.width; x++) {
-      for (let y = 0; y < spriteCanvas.height; y++) {
-        const idx = (y * spriteCanvas.width + x) * 4;
-        if (data[idx + 3] > 0) { mask[x] = 1; break; }
+  function buildCloudMask(sprite) {
+    const mask = new Uint8Array(sprite.w);
+    for (let x = 0; x < sprite.w; x++) {
+      for (let y = 0; y < sprite.h; y++) {
+        if (sprite.px[y * sprite.w + x]) { mask[x] = 1; break; }
       }
     }
     return mask;
   }
 
-  function buildGradientCanvas(width, height, yOffset, colors) {
-    const c = document.createElement('canvas');
-    c.width = width; c.height = height;
-    const cc = c.getContext('2d');
-    cc.imageSmoothingEnabled = false;
+  function buildGradientPixels(width, height, yOffset, colors) {
+    const c = makePixels(width, height);
+    const pal = colors.map(packHex);
     for (let y = 0; y < height; y++) {
       const gp = (y / (height - 1)) * (colors.length - 1);
       const idx = Math.floor(gp);
@@ -774,18 +783,15 @@
       for (let x = 0; x < width; x++) {
         const th = TH(y + yOffset, x);
         const ci = (frac > th) ? Math.min(idx + 1, colors.length - 1) : idx;
-        cc.fillStyle = colors[ci];
-        cc.fillRect(x, y, 1, 1);
+        c.px[y * width + x] = pal[ci];
       }
     }
     return c;
   }
 
   function buildSandCanvas(colors, dampColors, yOffset, height) {
-    const c = document.createElement('canvas');
-    c.width = W; c.height = height;
-    const cc = c.getContext('2d');
-    cc.imageSmoothingEnabled = false;
+    const c = makePixels(W, height);
+    const pal = colors.map(packHex), dampPal = dampColors.map(packHex);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < W; x++) {
         const globalY = y + yOffset;
@@ -796,8 +802,7 @@
         const frac = gp - idx;
         const th = TH(globalY, x);
         const ci = (frac > th) ? Math.min(idx + 1, colors.length - 1) : idx;
-        cc.fillStyle = colors[ci];
-        cc.fillRect(x, y, 1, 1);
+        c.px[y * W + x] = pal[ci];
       }
     }
     const dampRows = 9 * S;
@@ -809,24 +814,22 @@
         const fineN = sandNoise(x, globalY) * 0.5;
         const dampIntensity = macN + fineN + fade * 0.5 - 0.2;
         const th = TH(globalY, x);
-        let col = null;
-        if (dampIntensity > 0.85 && th < 0.65) col = dampColors[0];
-        else if (dampIntensity > 0.55 && th < 0.55) col = dampColors[1];
-        else if (dampIntensity > 0.35 && th < 0.30 && fade > 0.3) col = dampColors[2];
-        if (col) { cc.fillStyle = col; cc.fillRect(x, y, 1, 1); }
+        let col = 0;
+        if (dampIntensity > 0.85 && th < 0.65) col = dampPal[0];
+        else if (dampIntensity > 0.55 && th < 0.55) col = dampPal[1];
+        else if (dampIntensity > 0.35 && th < 0.30 && fade > 0.3) col = dampPal[2];
+        if (col) c.px[y * W + x] = col;
       }
     }
-    return c;
+    return c.flush();
   }
 
   const SKY_H = 60 * S;
   const sunX = 120 * S, sunY = 54 * S;
   const moonX = 200 * S, moonY = 16 * S;
   const daySkyColors = [C.sky1, C.sky2, C.sky3, C.sky4, C.sky5, C.sky6, C.sky7];
-  const daySkyCanvas = buildGradientCanvas(W, SKY_H, 0, daySkyColors);
-  const dsCtx = daySkyCanvas.getContext('2d');
-  dsCtx.imageSmoothingEnabled = false;
-  const haloColors = [C.sunCore, C.sun, '#FCE0BC', C.sky7, C.sky6];
+  const daySky = buildGradientPixels(W, SKY_H, 0, daySkyColors);
+  const haloColors = [C.sunCore, C.sun, '#FCE0BC', C.sky7, C.sky6].map(packHex);
   const haloRx = 28 * S, haloRy = 17 * S;
   for (let py = -haloRy; py <= haloRy; py++) {
     const ay = sunY + py;
@@ -844,11 +847,11 @@
       const idx = Math.floor(gp);
       const frac = gp - idx;
       const ci = (frac > th) ? Math.min(idx + 1, haloColors.length - 1) : idx;
-      dsCtx.fillStyle = haloColors[ci];
-      dsCtx.fillRect(ax, ay, 1, 1);
+      daySky.px[ay * W + ax] = haloColors[ci];
     }
   }
   const sunRy = 7 * S, sunRx = 8 * S;
+  const sunPix = packHex(C.sun), sunCorePix = packHex(C.sunCore);
   for (let py = -sunRy; py <= sunRy; py++) {
     const ay = sunY + py;
     if (ay < 0 || ay >= SKY_H) continue;
@@ -858,28 +861,25 @@
       const d = Math.sqrt((px*px)/((6*S)*(6*S)) + (py*py)/((5*S)*(5*S)));
       if (d > 1.3) continue;
       const th = TH(ay, ax);
-      if (d <= 0.35) { dsCtx.fillStyle = C.sunCore; dsCtx.fillRect(ax, ay, 1, 1); }
-      else if (d <= 0.55) { dsCtx.fillStyle = (th < 0.35) ? C.sunCore : C.sun; dsCtx.fillRect(ax, ay, 1, 1); }
-      else if (d <= 0.85) { dsCtx.fillStyle = C.sun; dsCtx.fillRect(ax, ay, 1, 1); }
-      else if (d <= 1.0) { if ((d - 0.85) / 0.15 < th) { dsCtx.fillStyle = C.sun; dsCtx.fillRect(ax, ay, 1, 1); } }
-      else { if ((d - 1.0) / 0.3 < th * 0.55) { dsCtx.fillStyle = C.sun; dsCtx.fillRect(ax, ay, 1, 1); } }
+      const at = ay * W + ax;
+      if (d <= 0.35) daySky.px[at] = sunCorePix;
+      else if (d <= 0.55) daySky.px[at] = (th < 0.35) ? sunCorePix : sunPix;
+      else if (d <= 0.85) daySky.px[at] = sunPix;
+      else if (d <= 1.0) { if ((d - 0.85) / 0.15 < th) daySky.px[at] = sunPix; }
+      else { if ((d - 1.0) / 0.3 < th * 0.55) daySky.px[at] = sunPix; }
     }
   }
+  const daySkyCanvas = daySky.flush();
   const nightSkyColors = ['#080C1E', '#0E1530', '#161F40', '#202A52', '#2C3868', '#3F4778', '#52507E'];
-  const nightSkyCanvas = buildGradientCanvas(W, SKY_H, 0, nightSkyColors);
-  const nsCtx = nightSkyCanvas.getContext('2d');
-  nsCtx.imageSmoothingEnabled = false;
+  const nightSkyCanvas = buildGradientPixels(W, SKY_H, 0, nightSkyColors).flush();
   // Moon halo + body live in their own sprites (NOT baked into the sky)
   // so the halo can visibly breathe each frame. Several halo sizes are
   // pre-rendered with the same dither; draw() picks one per frame from
   // the moon pulse and drifts it slightly.
-  const moonHaloColors = ['#F4ECD0', '#C0B8A0', '#7A7C9E', '#42467A', '#2C3868'];
+  const moonHaloColors = ['#F4ECD0', '#C0B8A0', '#7A7C9E', '#42467A', '#2C3868'].map(packHex);
   function buildMoonHalo(scale) {
     const rx = Math.round(22 * S * scale), ry = Math.round(18 * S * scale);
-    const c = document.createElement('canvas');
-    c.width = rx * 2 + 2; c.height = ry * 2 + 2;
-    const cc = c.getContext('2d');
-    cc.imageSmoothingEnabled = false;
+    const c = makePixels(rx * 2 + 2, ry * 2 + 2);
     const cx0 = rx + 1, cy0 = ry + 1;
     for (let py = -ry; py <= ry; py++) {
       for (let px = -rx; px <= rx; px++) {
@@ -893,11 +893,10 @@
         const idx = Math.floor(gp);
         const frac = gp - idx;
         const ci = (frac > th) ? Math.min(idx + 1, moonHaloColors.length - 1) : idx;
-        cc.fillStyle = moonHaloColors[ci];
-        cc.fillRect(cx0 + px, cy0 + py, 1, 1);
+        c.px[(cy0 + py) * c.w + cx0 + px] = moonHaloColors[ci];
       }
     }
-    return c;
+    return c.flush();
   }
   const moonHalos = [0.86, 0.94, 1.02, 1.10, 1.18].map(buildMoonHalo);
 
@@ -1010,8 +1009,8 @@
   // 50*S tall: must reach below the deepest wave top (109*S) so every
   // water row repaints each frame — stale rows accumulate brightness
   // under the RTX screen-composite pass.
-  const dayOceanCanvas = buildGradientCanvas(W, 50 * S, 60 * S, oceanColors);
-  const nightOceanCanvas = buildGradientCanvas(W, 50 * S, 60 * S, nightOceanColors);
+  const dayOceanCanvas = buildGradientPixels(W, 50 * S, 60 * S, oceanColors).flush();
+  const nightOceanCanvas = buildGradientPixels(W, 50 * S, 60 * S, nightOceanColors).flush();
 
   const daySandColors = ['#B58270', '#C99478', '#D8A488', '#E5B5A0', '#F2C8B5'];
   const dayDampColors = [C.wetDeep, C.wetMid, '#A77460'];
@@ -1036,19 +1035,39 @@
   addImperfections(daySandCanvas, ['#A07058', '#F5D0B0', '#9A6856', '#EFC4A8']);
   addImperfections(nightSandCanvas, ['#2E2D38', '#8A8898', '#3A3848', '#7A7888']);
 
-  // --- WET SAND NOISE LUT ---
-  // sandNoise(x,y)*0.4 + macroNoise(x,y)*0.6 is purely position-based; precompute it.
-  const WET_LUT_Y_MIN = 96 * S;
-  const WET_LUT_ROWS = SAND_Y - WET_LUT_Y_MIN;
-  const wetNoiseLut = new Float32Array(W * WET_LUT_ROWS);
-  for (let y = 0; y < WET_LUT_ROWS; y++) {
-    const gy = y + WET_LUT_Y_MIN;
+  // --- SURF LUTS ---
+  // The wet sand dither and two of the three wash noise waves depend only on
+  // position, so work them out once per pixel.
+  const SURF_Y = 96 * S;
+  const SURF_ROWS = SAND_Y - SURF_Y;
+  const wetIdxLut = new Uint8Array(W * SURF_ROWS);
+  const washNoiseB = new Float64Array(W * SURF_ROWS);
+  const washNoiseC = new Float64Array(W * SURF_ROWS);
+  for (let y = 0; y < SURF_ROWS; y++) {
+    const gy = y + SURF_Y;
     const rowOff = y * W;
     for (let x = 0; x < W; x++) {
-      const fineN = sandNoise(x, gy);
-      const macN = macroNoise(x, gy);
-      wetNoiseLut[rowOff + x] = fineN * 0.4 + macN * 0.6;
+      const combined = Math.fround(sandNoise(x, gy) * 0.4 + macroNoise(x, gy) * 0.6);
+      const gp = Math.max(0, Math.min(3, 1.4 + combined * 2.2));
+      const idx = Math.floor(gp);
+      wetIdxLut[rowOff + x] = (gp - idx > TH(gy, x)) ? Math.min(3, idx + 1) : idx;
+      washNoiseB[rowOff + x] = Math.sin(x * 0.11 - gy * 0.06 + 1.7) * 0.22;
+      washNoiseC[rowOff + x] = Math.sin(x * 0.17 + gy * 0.13 + 3.3) * 0.13;
     }
+  }
+
+  // --- SEA LAYER ---
+  // Cloud reflections, stripes, foam and surf for one frame, horizon to sand.
+  // Uploaded once; the reflection rows are drawn before the light on the water
+  // and the jellies, the rest after them.
+  const SEA_Y = 60 * S;
+  const sea = makePixels(W, SAND_Y - SEA_Y);
+  // Reflections are so faint that the dither only lets a few rows through
+  const REFL_H = 7 * S;
+  const reflRows = [];
+  for (let dy = 0; dy < REFL_H; dy++) {
+    const density = 0.10 * ((REFL_H - dy) / REFL_H);
+    if ([0, 1, 2, 3].some(x => density > TH(SEA_Y + dy, x))) reflRows.push({ y: SEA_Y + dy, density });
   }
 
   const dayCloudPal = ['#6E4B7C', '#9D6FA0', '#D087B0', '#F4B0CE', '#FFEEEE'];
@@ -1070,8 +1089,8 @@
   ];
   function buildCloudSet(specs, palette, isFog) {
     return specs.map(s => {
-      const sprite = isFog ? buildFogCloud(s.w, s.h, palette) : buildCloud(s.w, s.h, palette);
-      return { ...s, sprite, mask: buildCloudMask(sprite),
+      const pixels = isFog ? buildFogCloud(s.w, s.h, palette) : buildCloud(s.w, s.h, palette);
+      return { ...s, sprite: pixels.flush(), mask: buildCloudMask(pixels),
                dispersing: false, disperseStart: 0,
                disperseHidden: false, respawnAt: 0,
                appearing: false, appearStart: 0 };
@@ -1131,14 +1150,17 @@
     }
   }
   function reflectionRow(cx, y, halfW, col, solidThresh) {
+    setFill(col);
+    let run = -1; // start of the current unbroken run
     for (let dx = -halfW - 2; dx <= halfW + 2; dx++) {
       const ax = cx + dx;
       if (ax < 0 || ax >= W) continue;
       const intensity = 1 - Math.abs(dx) / (halfW + 1);
-      const th = TH(y, ax);
-      if (intensity > solidThresh) { setFill(col); ctx.fillRect(ax, y, 1, 1); }
-      else if (intensity > 0.05 && intensity > th * 0.55) { setFill(col); ctx.fillRect(ax, y, 1, 1); }
+      if (intensity > solidThresh || (intensity > 0.05 && intensity > TH(y, ax) * 0.55)) {
+        if (run < 0) run = ax;
+      } else if (run >= 0) { ctx.fillRect(run, y, ax - run, 1); run = -1; }
     }
+    if (run >= 0) ctx.fillRect(run, y, Math.min(W, cx + halfW + 3) - run, 1);
   }
   const ROCKS = { tiny: ['LMD','.DD'], small: ['.LMD','LMMD','.DDD'], med: ['..LMD.','.LMMMD','LMMMMD','.DDDDD'] };
 
@@ -1629,14 +1651,18 @@
       ctx.globalAlpha = effAlpha * (0.85 + hT * 0.25);
       setFill(Halo);
       for (let dy = -haloR; dy <= haloR; dy++) {
-        for (let dx = -haloR - 1; dx <= haloR + 1; dx++) {
+        const ay = y + dy;
+        if (ay < 60*S || ay >= 96*S) continue;
+        let run = -1; // start of the current unbroken run
+        const end = Math.min(W, x + haloR + 2);
+        for (let ax = Math.max(0, x - haloR - 1); ax < end; ax++) {
+          const dx = ax - x;
           const dd = Math.sqrt(dx*dx + dy*dy*1.4) / haloR;
-          if (dd > 1.1) continue;
-          const intensity = (1 - dd) * pulse * glowPow;
-          const ay = y + dy, ax = x + dx;
-          if (ay < 60*S || ay >= 96*S || ax < 0 || ax >= W) continue;
-          if (intensity > TH(ay, ax) * 1.15) ctx.fillRect(ax, ay, 1, 1);
+          if ((1 - dd) * pulse * glowPow > TH(ay, ax) * 1.15) {
+            if (run < 0) run = ax;
+          } else if (run >= 0) { ctx.fillRect(run, ay, ax - run, 1); run = -1; }
         }
+        if (run >= 0) ctx.fillRect(run, ay, end - run, 1);
       }
 
       // ── Outer aura ring (fades in and out with hover) ──
@@ -1991,6 +2017,161 @@
     }
   }
 
+  const stripes = [
+    {y: 68*S, basePeriod: 20*S, dash: 9*S,  scroll: 0.04*S},
+    {y: 73*S, basePeriod: 26*S, dash: 13*S, scroll: 0.06*S},
+    {y: 80*S, basePeriod: 32*S, dash: 17*S, scroll: 0.08*S},
+    {y: 88*S, basePeriod: 40*S, dash: 22*S, scroll: 0.10*S},
+    {y: 94*S, basePeriod: 48*S, dash: 28*S, scroll: 0.13*S}
+  ];
+  const reflDayPix = packHex('#5F567A'), reflNightPix = packHex('#2A3050');
+
+  // Paints this frame's sea layer. All pixels here are opaque, so later
+  // writes simply replace earlier ones.
+  function updateSea(foamCur, washCur, wetCur) {
+    const px = sea.px;
+    const at = (x, y) => (y - SEA_Y) * W + x;
+    px.fill(0);
+
+    // ── Cloud reflections ──
+    const night = nightLevel > 0.5;
+    const reflCol = night ? reflNightPix : reflDayPix;
+    for (const cl of (night ? nightAllClouds : dayAllClouds)) {
+      if (cl.disperseHidden || cl.dispersing) continue;
+      const cycle = W + cl.sprite.width;
+      const xx = Math.floor((((cl.offset + t * cl.speed) % cycle) + cycle) % cycle - cl.sprite.width);
+      for (let sx = 0; sx < cl.mask.length; sx++) {
+        if (!cl.mask[sx]) continue;
+        const baseX = xx + sx;
+        for (const { y, density } of reflRows) {
+          const wobble = Math.floor(Math.sin(t * 0.04 + y * 0.3 + baseX * 0.02) * 1.5 * S + Math.sin(t * 0.03 - y * 0.15 + baseX * 0.01) * 0.7 * S);
+          const ax = baseX + wobble;
+          if (ax < 0 || ax >= W) continue;
+          if (Math.abs(ax - sunX) <= 12*S && nightLevel < 0.5) continue;
+          if (Math.abs(ax - moonX) <= 4*S && night) continue;
+          if (density > TH(y, ax)) px[at(ax, y)] = reflCol;
+        }
+      }
+    }
+
+    // ── Stripes ──
+    for (const s of stripes) {
+      const off = Math.floor(t * s.scroll);
+      let lastDash = null, actualDash = 0, visIntensity = 0;
+      for (let x = 0; x < W; x++) {
+        if (Math.abs(x - sunX) <= 8*S && nightLevel < 0.5) continue;
+        const absX = x + off;
+        const dashIdx = Math.floor(absX / s.basePeriod);
+        if (dashIdx !== lastDash) { // length and brightness are per dash
+          lastDash = dashIdx;
+          const lenVar = Math.sin(dashIdx * 2.7 + s.y * 0.15) * 8 * S + Math.cos(dashIdx * 1.3 + s.y * 0.25) * 5 * S;
+          actualDash = Math.max(3*S, Math.min(s.basePeriod - 3*S, s.dash + lenVar));
+          const visFactor = (Math.sin(dashIdx * 3.7 + s.y * 0.25 + t * 0.004) + 1) / 2;
+          visIntensity = 0.5 + visFactor * 0.5;
+        }
+        const pos = ((absX % s.basePeriod) + s.basePeriod) % s.basePeriod;
+        if (pos >= actualDash) continue;
+        const yWob = Math.round(Math.sin(x * 0.065 + t * 0.025 + s.y * 0.05) * 0.6 * S);
+        const dy = s.y + yWob;
+        const half = actualDash / 2;
+        const dc = Math.abs(pos - half) / half;
+        const intensity = (1 - dc) * visIntensity;
+        const th = TH(dy, x);
+        let col = 0;
+        if (intensity > 0.72) col = foamCur[0];
+        else if (intensity > 0.50) col = foamCur[1];
+        else if (intensity > 0.30) col = foamCur[2];
+        else if (intensity > 0.15) col = foamCur[3];
+        else if (intensity > th * 0.40) col = foamCur[4];
+        if (col) px[at(x, dy)] = col;
+        if (intensity > 0.35 && TH(dy - 1, x) < 0.18) px[at(x, dy - 1)] = foamCur[2];
+        if (intensity > 0.5 && TH(dy + 1, x + 7) < 0.13) px[at(x, dy + 1)] = foamCur[3];
+      }
+    }
+
+    // ── Foam, wash and wet sand, one column at a time ──
+    const washMax = washCur.length - 1;
+    const waveCycle = Math.sin(t * 0.013);
+    const advance = waveCycle * 2.0 * S;
+    for (let x = 0; x < W; x++) {
+      const sTopLarge = Math.sin(x * 0.014 + t * 0.017) * 2.0 * S;
+      const sTopExtra = Math.sin(x * 0.0225 - t * 0.011 + 2.1) * 1.2 * S;
+      const sTopMid = Math.sin(x * 0.045 + t * 0.022 + 0.6) * 0.8 * S;
+      const sTopFine = Math.sin(x * 0.09 - t * 0.015 + 1.3) * 0.4 * S;
+      const sTop = sTopLarge + sTopExtra + sTopMid + sTopFine;
+      const sBot = Math.sin(x * 0.0225 + t * 0.018) * 1.5 * S + Math.sin(x * 0.055 - t * 0.013) * 0.7 * S;
+      let topY = Math.floor(103*S + advance + sTop);
+      let botY = Math.floor(110*S + advance + sBot);
+      topY = Math.max(95*S, Math.min(109*S, topY));
+      botY = Math.max(topY + 2*S, Math.min(114*S, botY));
+
+      const foamHeightN = Math.sin(x * 0.025 + t * 0.013) * 1.6 + Math.sin(x * 0.055 - t * 0.009 + 1.3) * 1.0 + Math.sin(x * 0.105 + t * 0.011 + 2.7) * 0.6;
+      const foamMaxRows = Math.max(2*S, Math.min(7*S, Math.floor(4.5*S + foamHeightN*S)));
+      for (let dy = 1; dy <= foamMaxRows; dy++) {
+        const ty = topY - dy;
+        if (ty < 60*S) break;
+        const relDepth = (dy - 1) / Math.max(1, foamMaxRows - 1);
+        const density = 0.85 - relDepth * 0.70;
+        if (density > TH(ty, x)) {
+          let col;
+          if (relDepth < 0.20) col = foamCur[1];
+          else if (relDepth < 0.45) col = foamCur[2];
+          else if (relDepth < 0.75) col = foamCur[3];
+          else col = foamCur[4];
+          px[at(x, ty)] = col;
+        }
+      }
+      const sprayN1 = Math.sin(x * 0.095 + t * 0.012 + 1.9) * 0.5;
+      if (sprayN1 > 0.30) { const sy = topY - foamMaxRows - 1; if (sy >= 60*S && TH(sy, x) < 0.13) px[at(x, sy)] = foamCur[4]; }
+      const sprayN2 = Math.sin(x * 0.155 - t * 0.014 + 0.5) * 0.5;
+      if (sprayN2 > 0.38) { const sy = topY - foamMaxRows - 2; if (sy >= 60*S && TH(sy, x) < 0.08) px[at(x, sy)] = foamCur[4]; }
+
+      // Leading edge
+      if (topY >= SURF_Y) {
+        const scallopT = Math.sin(x * 0.055 + t * 0.014 + 0.7) * 0.55 + Math.sin(x * 0.115 - t * 0.009 + 2.4) * 0.35;
+        const th = TH(topY, x);
+        let col;
+        if (scallopT > 0.10) col = foamCur[0];
+        else if (scallopT > -0.15) col = (th < 0.45) ? foamCur[0] : foamCur[1];
+        else if (scallopT > -0.40) col = (th < 0.35) ? foamCur[1] : foamCur[2];
+        else col = (th < 0.3) ? foamCur[3] : washCur[0];
+        px[at(x, topY)] = col;
+      }
+      // Wash
+      const range = Math.max(1, botY - topY);
+      for (let y = Math.max(SURF_Y, topY + 1); y < botY; y++) {
+        const lut = (y - SURF_Y) * W + x;
+        const r2 = (y - topY) / range;
+        const washNoise = Math.sin(x * 0.045 + y * 0.075 + t * 0.005) * 0.32 + washNoiseB[lut] + washNoiseC[lut];
+        const cIdx = Math.max(0, Math.min(washCur.length - 1.001, r2 * washMax + washNoise));
+        const idx = Math.floor(cIdx);
+        const frac = cIdx - idx;
+        px[at(x, y)] = (frac > TH(y, x)) ? washCur[Math.min(idx + 1, washMax)] : washCur[idx];
+      }
+      // Trailing edge
+      {
+        const scallopN = Math.sin(x * 0.065 + t * 0.012) * 0.55 + Math.sin(x * 0.135 - t * 0.008 + 1.7) * 0.35;
+        const th = TH(botY, x);
+        let col;
+        if (scallopN > 0.15) col = foamCur[0];
+        else if (scallopN > -0.10) col = (th < 0.5) ? foamCur[0] : foamCur[2];
+        else if (scallopN > -0.35) col = (th < 0.4) ? foamCur[2] : foamCur[3];
+        else col = wetCur[wetIdxLut[(botY - SURF_Y) * W + x]];
+        px[at(x, botY)] = col;
+      }
+      // Wet sand
+      for (let y = botY + 1; y < SAND_Y; y++) px[at(x, y)] = wetCur[wetIdxLut[(y - SURF_Y) * W + x]];
+
+      if (botY > topY + 2*S) { const aN = Math.sin(x * 0.085 + t * 0.012 + 1.3) * 0.5; if (aN > 0.20 && TH(botY - 1, x) < 0.20) px[at(x, botY - 1)] = foamCur[2]; }
+      if (botY < 114*S) {
+        const bN = Math.sin(x * 0.095 + t * 0.010 + 0.5) * 0.5;
+        if (bN > 0.15 && TH(botY + 1, x) < 0.15) px[at(x, botY + 1)] = foamCur[0];
+        if (botY < 113*S) { const cN = Math.sin(x * 0.115 - t * 0.008 + 2.3) * 0.5; if (cN > 0.32 && TH(botY + 2, x) < 0.10) px[at(x, botY + 2)] = foamCur[0]; }
+      }
+    }
+    sea.flush();
+  }
+
   function draw() {
     if (nightLevel < targetNight) nightLevel = Math.min(targetNight, nightLevel + 0.012);
     else if (nightLevel > targetNight) nightLevel = Math.max(targetNight, nightLevel - 0.012);
@@ -2149,32 +2330,8 @@
 
     drawDayNightOverlay(dayOceanCanvas, nightOceanCanvas, 60*S);
 
-    // Cloud reflections — use pre-built combined array (no per-frame spread)
-    const reflAll = nightLevel > 0.5 ? nightAllClouds : dayAllClouds;
-    const reflCol = nightLevel > 0.5 ? '#2A3050' : '#5F567A';
-    setFill(reflCol);
-    for (const cl of reflAll) {
-      if (cl.disperseHidden || cl.dispersing) continue;
-      const cycle = W + cl.sprite.width;
-      const xx = Math.floor((((cl.offset + t * cl.speed) % cycle) + cycle) % cycle - cl.sprite.width);
-      for (let sx = 0; sx < cl.mask.length; sx++) {
-        if (!cl.mask[sx]) continue;
-        const baseX = xx + sx;
-        for (let dy = 0; dy < 7*S; dy++) {
-          const y = 60*S + dy;
-          const fade = (7*S - dy) / (7*S);
-          const wobble = Math.floor(Math.sin(t * 0.04 + y * 0.3 + baseX * 0.02) * 1.5 * S + Math.sin(t * 0.03 - y * 0.15 + baseX * 0.01) * 0.7 * S);
-          const ax = baseX + wobble;
-          if (ax < 0 || ax >= W) continue;
-          if (Math.abs(ax - sunX) <= 12*S && nightLevel < 0.5) continue;
-          if (Math.abs(ax - moonX) <= 4*S && nightLevel > 0.5) continue;
-          const density = 0.10 * fade;
-          if (density > TH(y, ax)) {
-            ctx.fillRect(ax, y, 1, 1);
-          }
-        }
-      }
-    }
+    updateSea(foamCur, washCur, wetCur);
+    ctx.drawImage(sea.canvas, 0, 0, W, REFL_H, 0, SEA_Y, W, REFL_H);
 
     if (dayLevel > 0.02) {
       ctx.globalAlpha = dayLevel;
@@ -2240,14 +2397,16 @@
         else if (ratio < 0.80) col = '#605880';
         else col = '#3A4068';
         setFill(col);
+        let run = -1;
         for (let dx = -halfW - 1; dx <= halfW + 1; dx++) {
           const ax = moonX + dx + wobble;
           if (ax < 0 || ax >= W) continue;
           const intensity = 1 - Math.abs(dx) / (halfW + 1);
           if (intensity > 0.55 || intensity > TH(py, ax) * 0.8) {
-            ctx.fillRect(ax, py, 1, 1);
-          }
+            if (run < 0) run = ax;
+          } else if (run >= 0) { ctx.fillRect(run, py, ax - run, 1); run = -1; }
         }
+        if (run >= 0) ctx.fillRect(run, py, Math.min(W, moonX + wobble + halfW + 2) - run, 1);
       }
       const moonGlints = [[5*S,68*S],[-4*S,72*S],[6*S,75*S],[-5*S,78*S],[4*S,82*S]];
       for (let i = 0; i < moonGlints.length; i++) {
@@ -2271,137 +2430,8 @@
     updateMiniJellies();
     drawMiniJellies(nightLevel);
 
-    const stripes = [
-      {y: 68*S, basePeriod: 20*S, dash: 9*S,  scroll: 0.04*S},
-      {y: 73*S, basePeriod: 26*S, dash: 13*S, scroll: 0.06*S},
-      {y: 80*S, basePeriod: 32*S, dash: 17*S, scroll: 0.08*S},
-      {y: 88*S, basePeriod: 40*S, dash: 22*S, scroll: 0.10*S},
-      {y: 94*S, basePeriod: 48*S, dash: 28*S, scroll: 0.13*S}
-    ];
-    for (const s of stripes) {
-      const off = Math.floor(t * s.scroll);
-      for (let x = 0; x < W; x++) {
-        if (Math.abs(x - sunX) <= 8*S && nightLevel < 0.5) continue;
-        const absX = x + off;
-        const dashIdx = Math.floor(absX / s.basePeriod);
-        const lenVar = Math.sin(dashIdx * 2.7 + s.y * 0.15) * 8 * S + Math.cos(dashIdx * 1.3 + s.y * 0.25) * 5 * S;
-        const actualDash = Math.max(3*S, Math.min(s.basePeriod - 3*S, s.dash + lenVar));
-        const pos = ((absX % s.basePeriod) + s.basePeriod) % s.basePeriod;
-        if (pos >= actualDash) continue;
-        const visFactor = (Math.sin(dashIdx * 3.7 + s.y * 0.25 + t * 0.004) + 1) / 2;
-        const visIntensity = 0.5 + visFactor * 0.5;
-        const yWob = Math.round(Math.sin(x * 0.065 + t * 0.025 + s.y * 0.05) * 0.6 * S);
-        const dy = s.y + yWob;
-        const half = actualDash / 2;
-        const dc = Math.abs(pos - half) / half;
-        const intensity = (1 - dc) * visIntensity;
-        const th = TH(dy, x);
-        let col = null;
-        if (intensity > 0.72) col = foamCur[0];
-        else if (intensity > 0.50) col = foamCur[1];
-        else if (intensity > 0.30) col = foamCur[2];
-        else if (intensity > 0.15) col = foamCur[3];
-        else if (intensity > th * 0.40) col = foamCur[4];
-        if (col) { setFill(col); ctx.fillRect(x, dy, 1, 1); }
-        if (intensity > 0.35 && TH(dy - 1, x) < 0.18) { setFill(foamCur[2]); ctx.fillRect(x, dy - 1, 1, 1); }
-        if (intensity > 0.5 && TH(dy + 1, x + 7) < 0.13) { setFill(foamCur[3]); ctx.fillRect(x, dy + 1, 1, 1); }
-      }
-    }
-
-    const waveCycle = Math.sin(t * 0.013);
-    const advance = waveCycle * 2.0 * S;
-    for (let x = 0; x < W; x++) {
-      const sTopLarge = Math.sin(x * 0.014 + t * 0.017) * 2.0 * S;
-      const sTopExtra = Math.sin(x * 0.0225 - t * 0.011 + 2.1) * 1.2 * S;
-      const sTopMid = Math.sin(x * 0.045 + t * 0.022 + 0.6) * 0.8 * S;
-      const sTopFine = Math.sin(x * 0.09 - t * 0.015 + 1.3) * 0.4 * S;
-      const sTop = sTopLarge + sTopExtra + sTopMid + sTopFine;
-      const sBot = Math.sin(x * 0.0225 + t * 0.018) * 1.5 * S + Math.sin(x * 0.055 - t * 0.013) * 0.7 * S;
-      let topY = Math.floor(103*S + advance + sTop);
-      let botY = Math.floor(110*S + advance + sBot);
-      topY = Math.max(95*S, Math.min(109*S, topY));
-      botY = Math.max(topY + 2*S, Math.min(114*S, botY));
-
-      const foamHeightN = Math.sin(x * 0.025 + t * 0.013) * 1.6 + Math.sin(x * 0.055 - t * 0.009 + 1.3) * 1.0 + Math.sin(x * 0.105 + t * 0.011 + 2.7) * 0.6;
-      const foamMaxRows = Math.max(2*S, Math.min(7*S, Math.floor(4.5*S + foamHeightN*S)));
-      for (let dy = 1; dy <= foamMaxRows; dy++) {
-        const ty = topY - dy;
-        if (ty < 60*S) break;
-        const relDepth = (dy - 1) / Math.max(1, foamMaxRows - 1);
-        const density = 0.85 - relDepth * 0.70;
-        if (density > TH(ty, x)) {
-          let col;
-          if (relDepth < 0.20) col = foamCur[1];
-          else if (relDepth < 0.45) col = foamCur[2];
-          else if (relDepth < 0.75) col = foamCur[3];
-          else col = foamCur[4];
-          setFill(col); ctx.fillRect(x, ty, 1, 1);
-        }
-      }
-      const sprayN1 = Math.sin(x * 0.095 + t * 0.012 + 1.9) * 0.5;
-      if (sprayN1 > 0.30) { const sy = topY - foamMaxRows - 1; if (sy >= 60*S && TH(sy, x) < 0.13) { setFill(foamCur[4]); ctx.fillRect(x, sy, 1, 1); } }
-      const sprayN2 = Math.sin(x * 0.155 - t * 0.014 + 0.5) * 0.5;
-      if (sprayN2 > 0.38) { const sy = topY - foamMaxRows - 2; if (sy >= 60*S && TH(sy, x) < 0.08) { setFill(foamCur[4]); ctx.fillRect(x, sy, 1, 1); } }
-
-      // Pre-compute LUT row base for this x's y-range (saves multiply per pixel)
-      // (Skipped — y varies, so we compute per pixel; still cheaper than 6 sin calls)
-      for (let y = 96*S; y < SAND_Y; y++) {
-        if (y < topY) continue;
-        let col;
-        if (y === topY) {
-          const scallopT = Math.sin(x * 0.055 + t * 0.014 + 0.7) * 0.55 + Math.sin(x * 0.115 - t * 0.009 + 2.4) * 0.35;
-          const th = TH(y, x);
-          if (scallopT > 0.10) col = foamCur[0];
-          else if (scallopT > -0.15) col = (th < 0.45) ? foamCur[0] : foamCur[1];
-          else if (scallopT > -0.40) col = (th < 0.35) ? foamCur[1] : foamCur[2];
-          else col = (th < 0.3) ? foamCur[3] : washCur[0];
-        }
-        else if (y < botY) {
-          const range = Math.max(1, botY - topY);
-          const r2 = (y - topY) / range;
-          const washNoise = Math.sin(x * 0.045 + y * 0.075 + t * 0.005) * 0.32 + Math.sin(x * 0.11 - y * 0.06 + 1.7) * 0.22 + Math.sin(x * 0.17 + y * 0.13 + 3.3) * 0.13;
-          const cIdx = Math.max(0, Math.min(washCur.length - 1.001, r2 * (washCur.length - 1) + washNoise));
-          const idx = Math.floor(cIdx);
-          const frac = cIdx - idx;
-          const th = TH(y, x);
-          col = (frac > th) ? washCur[Math.min(idx + 1, washCur.length - 1)] : washCur[idx];
-        }
-        else if (y === botY) {
-          const scallopN = Math.sin(x * 0.065 + t * 0.012) * 0.55 + Math.sin(x * 0.135 - t * 0.008 + 1.7) * 0.35;
-          const th = TH(y, x);
-          if (scallopN > 0.15) col = foamCur[0];
-          else if (scallopN > -0.10) col = (th < 0.5) ? foamCur[0] : foamCur[2];
-          else if (scallopN > -0.35) col = (th < 0.4) ? foamCur[2] : foamCur[3];
-          else {
-            // LUT lookup replaces sandNoise + macroNoise per pixel
-            const combined = wetNoiseLut[(y - WET_LUT_Y_MIN) * W + x];
-            const gp = 1.4 + combined * 2.2;
-            const clampedGp = Math.max(0, Math.min(3, gp));
-            const idx = Math.floor(clampedGp);
-            const frac = clampedGp - idx;
-            col = (frac > th) ? wetCur[Math.min(3, idx + 1)] : wetCur[idx];
-          }
-        }
-        else {
-          // LUT lookup replaces sandNoise + macroNoise per pixel
-          const combined = wetNoiseLut[(y - WET_LUT_Y_MIN) * W + x];
-          const th = TH(y, x);
-          const gp = 1.4 + combined * 2.2;
-          const clampedGp = Math.max(0, Math.min(3, gp));
-          const idx = Math.floor(clampedGp);
-          const frac = clampedGp - idx;
-          col = (frac > th) ? wetCur[Math.min(3, idx + 1)] : wetCur[idx];
-        }
-        setFill(col);
-        ctx.fillRect(x, y, 1, 1);
-      }
-      if (botY > topY + 2*S) { const aN = Math.sin(x * 0.085 + t * 0.012 + 1.3) * 0.5; if (aN > 0.20 && TH(botY - 1, x) < 0.20) { setFill(foamCur[2]); ctx.fillRect(x, botY - 1, 1, 1); } }
-      if (botY < 114*S) {
-        const bN = Math.sin(x * 0.095 + t * 0.010 + 0.5) * 0.5;
-        if (bN > 0.15 && TH(botY + 1, x) < 0.15) { setFill(foamCur[0]); ctx.fillRect(x, botY + 1, 1, 1); }
-        if (botY < 113*S) { const cN = Math.sin(x * 0.115 - t * 0.008 + 2.3) * 0.5; if (cN > 0.32 && TH(botY + 2, x) < 0.10) { setFill(foamCur[0]); ctx.fillRect(x, botY + 2, 1, 1); } }
-      }
-    }
+    // Stripes, foam and surf (painted by updateSea above)
+    ctx.drawImage(sea.canvas, 0, REFL_H, W, sea.h - REFL_H, 0, SEA_Y + REFL_H, W, sea.h - REFL_H);
 
     // Sharks drawn AFTER all ocean stripes/waves so the fin isn't overwritten
     updateSharks();
